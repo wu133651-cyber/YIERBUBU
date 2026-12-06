@@ -1,0 +1,61 @@
+name: Build macOS Apple Silicon
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_label:
+        description: 'Optional label appended to artifact name (e.g. v0.1.0)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos-arm64:
+    name: Build DMG on macOS arm64
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Confirm Rust host target
+        run: rustc -vV | grep host
+
+      - name: Build YIERBUBU .app and .dmg (arm64, ad-hoc signed)
+        run: npx tauri build --config src-tauri/tauri.macos.conf.json
+
+      - name: Collect DMG, zipped app and checksum
+        run: |
+          set -e
+          mkdir -p release-assets
+          cp src-tauri/target/release/bundle/dmg/*.dmg release-assets/
+          (cd src-tauri/target/release/bundle/macos && ditto -c -k --keepParent YIERBUBU.app "$GITHUB_WORKSPACE/release-assets/YIERBUBU_aarch64_app.zip")
+          cd release-assets
+          shasum -a 256 * > SHA256SUMS.txt
+          ls -la
+
+      - name: Upload macOS arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yierbubu-macos-arm64
+          path: release-assets/*
+          retention-days: 30
